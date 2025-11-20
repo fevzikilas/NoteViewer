@@ -1,0 +1,335 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title></title>
+  <style>
+  :root{--bg:#0b0d10;--fg:#e6e8ea;--muted:#a3aab3;--accent:#7aa2f7;--card:#121418;--border:#1c2025;--sidebar:#0f1319;--side:280px}
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,Ubuntu,"Helvetica Neue",Arial,"Noto Sans","Apple Color Emoji","Segoe UI Emoji"}
+    a{color:var(--accent);text-decoration:none}
+    a:hover{opacity:.9}
+  .nav{position:sticky;top:0;display:flex;align-items:center;gap:8px;height:44px;padding:0 8px;background:rgba(15,17,20,.85);backdrop-filter:saturate(1.2) blur(6px);border-bottom:1px solid var(--border);z-index:20}
+  .doc-info{color:#cbd5e1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60vw}
+    .spacer{flex:1}
+    .btn{background:#1b2330;color:var(--fg);border:1px solid #2a3547;border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;transition:.15s}
+    .btn:hover{background:#212a3a}
+  .main{display:grid;grid-template-columns:var(--side) 1fr;height:calc(100vh - 44px)}
+  body.sidebar-collapsed{--side:0px}
+  aside#sidebar{border-right:1px solid var(--border);background:var(--sidebar);display:flex;flex-direction:column;min-width:0;overflow:hidden}
+  .side-head{display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted)}
+  .side{padding:6px 8px;overflow:auto;flex:1;min-width:0}
+  .side-foot{padding:8px;border-top:1px solid var(--border)}
+    .group{margin:6px 0;border:1px solid #1a2029;border-radius:8px;overflow:hidden}
+    .group summary{list-style:none;cursor:pointer;padding:8px 10px;background:#111722;color:#cbd5e1;border-bottom:1px solid #1a2029}
+    .group summary::-webkit-details-marker{display:none}
+    .files{margin:0;padding:6px;list-style:none}
+    .files button{width:100%;text-align:left;background:transparent;border:0;color:#e6e8ea;padding:6px 8px;border-radius:6px;cursor:pointer}
+    .files button:hover{background:#19202c}
+    .files .path{color:#94a3b8;font-size:11px}
+
+  section#content{position:relative;overflow:auto;background:var(--bg);height:calc(100vh - 44px)}
+    #status{margin:12px;color:var(--muted);font-size:13px}
+  #pages{padding:12px;display:flex;flex-direction:column;gap:14px}
+  .page{background:var(--card);border:1px solid var(--border);border-radius:10px;padding:0;position:relative}
+  .sheet{position:relative;margin:0 auto}
+  .page canvas{display:block;max-width:100%;height:auto;filter:invert(1) hue-rotate(180deg) contrast(.94) brightness(.96)}
+  /* text selection layer (invisible text over canvas) */
+  .textLayer{position:absolute;left:0;top:0;pointer-events:auto;color:transparent;user-select:text;-webkit-user-select:text}
+  .textLayer span{position:absolute;white-space:pre;transform-origin:0 0}
+  .textLayer ::selection{background:rgba(122,162,247,.35)}
+
+  /* Scrollbars (WebKit) */
+  *::-webkit-scrollbar{width:10px;height:10px}
+  *::-webkit-scrollbar-track{background:#0f1319;border-left:1px solid #1c2025}
+  *::-webkit-scrollbar-thumb{background:#2a3547;border:2px solid #0f1319;border-radius:8px}
+  *::-webkit-scrollbar-thumb:hover{background:#334156}
+  /* Firefox */
+  :root{scrollbar-color:#2a3547 #0f1319;scrollbar-width:thin}
+    .ph{color:#6b7280;font-size:12px;padding:20px}
+    footer{position:sticky;bottom:0;margin-top:auto;color:#6b7280;font-size:12px;padding:8px 12px;background:rgba(15,17,20,.6);border-top:1px solid var(--border)}
+    kbd{background:#20242b;border:1px solid #2a2f37;border-bottom-color:#1b1f25;border-radius:4px;padding:1px 6px;font-size:11px}
+    .hidden{display:none}
+  </style>
+</head>
+<body>
+  <div class="nav">
+    <button id="toggleSide" class="btn" title="Sol paneli aç/kapat">☰</button>
+    <div id="docInfo" class="doc-info"></div>
+    <div class="spacer"></div>
+  </div>
+  <div class="main">
+    <aside id="sidebar">
+      <div class="side-head"><span>Dosyalar</span><span id="count" class="path"></span></div>
+      <div class="side" id="sideContent"></div>
+      <div class="side-foot">
+        <button id="pickBtn" class="btn" style="width:100%">Klasör Seç</button>
+      </div>
+    </aside>
+    <section id="content">
+      <div id="status">Klasör seçtikten sonra solda dosyalar listelenir. Bir dosyaya tıklayın.</div>
+      <div id="pages"></div>
+    </section>
+  </div>
+  
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script>
+  ;(function(){
+    const pickBtn = document.getElementById('pickBtn');
+    const statusEl = document.getElementById('status');
+    const sideContent = document.getElementById('sideContent');
+    const countEl = document.getElementById('count');
+    const pagesEl = document.getElementById('pages');
+    const toggleSide = document.getElementById('toggleSide');
+    const docInfo = document.getElementById('docInfo');
+
+    const pdfjsLib = window['pdfjs-dist/build/pdf'];
+    if (!pdfjsLib) {
+      status('PDF motoru yüklenemedi. İnternet bağlantısını kontrol edin.');
+      return;
+    }
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+    // layout: grid-linked sidebar <-> content widths
+    toggleSide.addEventListener('click', () => {
+      document.body.classList.toggle('sidebar-collapsed');
+    });
+
+    pickBtn.addEventListener('click', async () => {
+      try {
+        if (!window.showDirectoryPicker) {
+          status('Tarayıcı bu özelliği desteklemiyor. Lütfen Edge veya Chrome kullanın.');
+          return;
+        }
+        const dir = await window.showDirectoryPicker({ id: 'pdf-root', mode: 'read' });
+        status('Dosyalar taranıyor...');
+        const files = [];
+        await traverse(dir, '', files);
+        const pdfs = files.filter(f => /\.pdf$/i.test(f.name));
+        if (!pdfs.length) {
+          status('Hiç PDF bulunamadı.');
+          sideContent.innerHTML = '';
+          countEl.textContent = '';
+          return;
+        }
+  const map = groupByFolder(pdfs);
+  renderSidebar(map);
+  updateDocInfo('', 0);
+  status(`${pdfs.length} dosya listelendi. Görmek için soldan bir dosya seçin.`);
+      } catch (err) {
+        if (err && err.name === 'AbortError') return;
+        console.error(err);
+        status('İzin verilmedi veya bir hata oluştu.');
+      }
+    });
+
+    function status(msg) {
+      statusEl.textContent = msg;
+    }
+
+    async function traverse(dirHandle, relDir, out) {
+      for await (const entry of dirHandle.values()) {
+        if (entry.kind === 'file') {
+          out.push({ handle: entry, name: entry.name, relDir });
+        } else if (entry.kind === 'directory') {
+          const nextRel = relDir ? relDir + '/' + entry.name : entry.name;
+          await traverse(entry, nextRel, out);
+        }
+      }
+    }
+
+    function groupByFolder(pdfs){
+      const map = new Map();
+      for (const f of pdfs) {
+        const key = f.relDir || '';
+        if (!map.has(key)) map.set(key, []);
+        map.get(key).push(f);
+      }
+      // sort groups and files by name
+      for (const arr of map.values()) arr.sort((a,b)=>a.name.localeCompare(b.name,'tr'));
+      return new Map([...map.entries()].sort((a,b)=>a[0].localeCompare(b[0],'tr')));
+    }
+
+    function renderSidebar(groupMap){
+      sideContent.innerHTML = '';
+      const frag = document.createDocumentFragment();
+      const total = Array.from(groupMap.values()).reduce((n,arr)=>n+arr.length,0);
+      countEl.textContent = total;
+
+      // root items (no folder)
+      const rootItems = groupMap.get('');
+      if (rootItems && rootItems.length){
+        const ul = document.createElement('ul');
+        ul.className = 'files';
+        for (const it of rootItems){
+          const liBtn = fileButton(it, it.name);
+          ul.appendChild(liBtn);
+        }
+        const box = document.createElement('div');
+        box.className = 'group';
+        const details = document.createElement('details'); details.open = true;
+        const summary = document.createElement('summary'); summary.textContent = 'Kök klasör';
+        details.appendChild(summary); details.appendChild(ul); box.appendChild(details); frag.appendChild(box);
+      }
+
+      for (const [relDir, items] of groupMap){
+        if (!relDir) continue;
+        const ul = document.createElement('ul'); ul.className = 'files';
+        for (const it of items){
+          const liBtn = fileButton(it, it.name);
+          ul.appendChild(liBtn);
+        }
+        const box = document.createElement('div'); box.className = 'group';
+        const details = document.createElement('details'); details.open = false;
+        const summary = document.createElement('summary'); summary.textContent = relDir;
+        details.appendChild(summary); details.appendChild(ul); box.appendChild(details); frag.appendChild(box);
+      }
+      sideContent.appendChild(frag);
+    }
+
+    function fileButton(item, label){
+      const li = document.createElement('li');
+      const btn = document.createElement('button');
+      btn.textContent = label;
+      btn.title = item.relDir ? item.relDir + '/' + item.name : item.name;
+      btn.addEventListener('click', () => openPDF(item));
+      li.appendChild(btn);
+      return li;
+    }
+
+    let current = { pdf:null, url:null, data:null, observer:null };
+
+    async function openPDF(item){
+      // cleanup previous
+      cleanup();
+      status('Yükleniyor...');
+      pagesEl.innerHTML = '';
+      try{
+        const file = await item.handle.getFile();
+        const data = await file.arrayBuffer();
+        current.data = data;
+        const loadingTask = pdfjsLib.getDocument({ data });
+        const pdf = await loadingTask.promise; current.pdf = pdf;
+        const pages = pdf.numPages || 1;
+        status(`${item.name} • ${pages} sayfa`);
+        updateDocInfo(item.name, pages);
+        // prepare containers and lazy observer
+        const io = new IntersectionObserver((entries)=>{
+          for (const ent of entries){
+            if (ent.isIntersecting){
+              const holder = ent.target; io.unobserve(holder);
+              const pageNum = parseInt(holder.getAttribute('data-n'),10);
+              renderPage(pdf, pageNum, holder).catch(console.error);
+            }
+          }
+        }, { root: document.querySelector('#content'), rootMargin: '200px 0px', threshold: 0.01 });
+        current.observer = io;
+
+        for (let n=1;n<=pages;n++){
+          const holder = document.createElement('div');
+          holder.className = 'page';
+          holder.setAttribute('data-n', String(n));
+          const ph = document.createElement('div'); ph.className = 'ph'; ph.textContent = `Sayfa ${n}`;
+          holder.appendChild(ph);
+          pagesEl.appendChild(holder);
+          io.observe(holder);
+        }
+        // handle resize: re-render visible pages
+        window.addEventListener('resize', onResize);
+      }catch(e){
+        console.error(e);
+        status('Açılamadı.');
+      }
+    }
+
+    let resizeTimer = null;
+    function onResize(){
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(()=>{
+        if (!current.pdf) return;
+        // clear canvases and re-observe
+        const nodes = Array.from(pagesEl.children);
+        for (const holder of nodes){
+          holder.innerHTML = `<div class="ph">${holder.getAttribute('data-n')} yeniden çiziliyor...</div>`;
+          current.observer && current.observer.observe(holder);
+        }
+      }, 200);
+    }
+
+    async function renderPage(pdf, pageNum, holder){
+      const page = await pdf.getPage(pageNum);
+      const baseViewport = page.getViewport({ scale: 1 });
+      // Fit to width considering #pages padding (12px left+right)
+      const containerWidth = Math.max(320, pagesEl.clientWidth - 24);
+      const scale = containerWidth / baseViewport.width;
+      const viewport = page.getViewport({ scale });
+      const sheet = document.createElement('div');
+      sheet.className = 'sheet';
+      sheet.style.width = viewport.width + 'px';
+      sheet.style.height = viewport.height + 'px';
+
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { alpha:false });
+      const outputScale = window.devicePixelRatio || 1;
+      canvas.width = Math.ceil(viewport.width * outputScale);
+      canvas.height = Math.ceil(viewport.height * outputScale);
+      canvas.style.width = viewport.width + 'px';
+      canvas.style.height = viewport.height + 'px';
+      holder.innerHTML = '';
+      holder.appendChild(sheet);
+      sheet.appendChild(canvas);
+      const renderContext = { canvasContext: ctx, viewport };
+      if (outputScale !== 1) renderContext.transform = [outputScale, 0, 0, outputScale, 0, 0];
+      await page.render(renderContext).promise;
+
+      // build selectable text layer on top of canvas
+      try{
+        const textContent = await page.getTextContent();
+        const textLayerDiv = document.createElement('div');
+        textLayerDiv.className = 'textLayer';
+        // Match viewport CSS size exactly; pdf.js expects --scale-factor to be set
+        textLayerDiv.style.width = viewport.width + 'px';
+        textLayerDiv.style.height = viewport.height + 'px';
+        textLayerDiv.style.left = '0';
+        textLayerDiv.style.top = '0';
+        textLayerDiv.style.setProperty('--scale-factor', String(viewport.scale));
+        sheet.appendChild(textLayerDiv);
+        let task;
+        try {
+          task = pdfjsLib.renderTextLayer({ textContentSource: textContent, container: textLayerDiv, viewport, textDivs: [], enhanceTextSelection: true });
+        } catch (_) {
+          task = pdfjsLib.renderTextLayer({ textContent, container: textLayerDiv, viewport, textDivs: [], enhanceTextSelection: true });
+        }
+        await (task && task.promise ? task.promise : Promise.resolve());
+      }catch(e){
+        // If text layer fails, continue without blocking.
+        console.warn('Text layer error on page', pageNum, e);
+      }
+    }
+
+    function cleanup(){
+      window.removeEventListener('resize', onResize);
+      if (current.observer){ try{ current.observer.disconnect(); }catch(_){} current.observer=null; }
+      if (current.pdf){ try{ current.pdf.destroy(); }catch(_){} current.pdf=null; }
+      if (current.url){ try{ URL.revokeObjectURL(current.url); }catch(_){} current.url=null; }
+      current.data=null;
+      updateDocInfo('', 0);
+    }
+
+    function updateDocInfo(name, pages){
+      if (name && pages){
+        docInfo.textContent = `${name} • ${pages} sayfa`;
+      } else {
+        docInfo.textContent = '';
+      }
+    }
+
+    if (!window.isSecureContext) {
+      statusEl.innerHTML = 'Not: Dosya sistemi için güvenli bağlam gerekir. Lütfen dosyayı doğrudan <b>Edge/Chrome</b> ile açın ve <kbd>Klasör Seç</kbd> butonunu kullanın.';
+    }
+  })();
+  </script>
+</body>
+</html>
